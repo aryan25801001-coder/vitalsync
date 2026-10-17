@@ -1,0 +1,534 @@
+'use client';
+import { useState, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import Link from 'next/link';
+import {
+    Activity, AlertTriangle, ArrowLeft, BedDouble, CheckCircle,
+    Clock, Cpu, Globe, Heart, Navigation, Radio, RefreshCw,
+    Shield, Truck, Users, Zap, X
+} from 'lucide-react';
+import EmergencySidebar from '@/components/EmergencySidebar';
+import AmbulanceTracker from '@/components/AmbulanceTracker';
+import VitalSigns from '@/components/VitalSigns';
+import HospitalCard from '@/components/HospitalCard';
+import { MOCK_HOSPITALS, MOCK_PATIENTS, MOCK_REFERRALS } from '@/data/mockData';
+import { findOptimalHospital, PatientCase } from '@/lib/algorithms/findOptimalHospital';
+
+const CONDITION_MAP: Record<string, PatientCase> = {
+    p001: {
+        condition: 'trauma',
+        severity: 'critical',
+        requiredSpecialists: ['Neurosurgery', 'Trauma Surgery'],
+        currentLat: 28.62,
+        currentLng: 77.19,
+        needsIcu: true,
+        needsHeli: false,
+    },
+    p002: {
+        condition: 'cardiac',
+        severity: 'critical',
+        requiredSpecialists: ['Cardiology', 'Interventional Cardiology'],
+        currentLat: 28.53,
+        currentLng: 77.39,
+        needsIcu: true,
+        needsHeli: false,
+    },
+    p003: {
+        condition: 'pediatric',
+        severity: 'high',
+        requiredSpecialists: ['Pediatrics', 'Pediatric Surgery'],
+        currentLat: 28.70,
+        currentLng: 77.10,
+        needsIcu: false,
+        needsHeli: false,
+    },
+};
+
+const STATUS_CONFIG = {
+    pending: { label: 'PENDING', color: '#d97706', bg: 'bg-orange-500/5', border: 'border-orange-500/20' },
+    accepted: { label: 'ACCEPTED', color: '#059669', bg: 'bg-emerald-500/5', border: 'border-emerald-500/20' },
+    'en-route': { label: 'EN ROUTE', color: '#2563eb', bg: 'bg-blue-500/5', border: 'border-blue-500/20' },
+    arrived: { label: 'ARRIVED', color: '#0d9488', bg: 'bg-teal-500/5', border: 'border-teal-500/20' },
+    cancelled: { label: 'CANCELLED', color: '#dc2626', bg: 'bg-red-500/5', border: 'border-red-500/20' },
+};
+
+export default function DashboardPage() {
+    const [patients, setPatients] = useState(MOCK_PATIENTS);
+    const [selectedPatient, setSelectedPatient] = useState(MOCK_PATIENTS[0]);
+    const [showDiscovery, setShowDiscovery] = useState(false);
+    const [hospitalRanks, setHospitalRanks] = useState<ReturnType<typeof findOptimalHospital>>([]);
+    const [activeReferrals, setActiveReferrals] = useState(MOCK_REFERRALS);
+    const [time, setTime] = useState(new Date());
+    const [selectedReferral, setSelectedReferral] = useState(MOCK_REFERRALS[0]);
+    const [showHandshake, setShowHandshake] = useState(false);
+    const [showManualForm, setShowManualForm] = useState(false);
+    const [showTransferForm, setShowTransferForm] = useState(false);
+
+    // Manual Transfer State
+    const [transferData, setTransferData] = useState({
+        toHospital: '',
+        eta: '15',
+        priority: 'critical'
+    });
+
+    // Manual Patient Form State
+    const [manualPatient, setManualPatient] = useState({
+        name: '',
+        age: '',
+        bloodType: 'O+',
+        allergiesStr: '',
+        condition: 'Trauma',
+        severity: 'critical',
+        hr: '80',
+        bp: '120/80',
+        spo2: '98',
+        gcs: '15'
+    });
+
+    const handleManualSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        const newPatient = {
+            id: `p_manual_${Date.now()}`,
+            name: manualPatient.name || 'Unknown Patient',
+            age: parseInt(manualPatient.age) || 0,
+            bloodType: manualPatient.bloodType || 'O+',
+            condition: manualPatient.condition,
+            severity: manualPatient.severity as 'critical' | 'high',
+            currentHospital: 'Sir Ganga Ram Hospital',
+            mrn: `MRN-${Math.floor(Math.random() * 9000) + 1000}`,
+            triageLevel: manualPatient.severity === 'critical' ? 1 : 2,
+            vitals: {
+                hr: parseInt(manualPatient.hr),
+                bp: manualPatient.bp,
+                spo2: parseInt(manualPatient.spo2),
+                gcs: parseInt(manualPatient.gcs),
+                temp: 37,
+                rr: 16
+            },
+            allergies: manualPatient.allergiesStr ? manualPatient.allergiesStr.split(',').map(s => s.trim()) : [],
+            admittedAt: new Date().toISOString()
+        };
+        setPatients(prev => [newPatient, ...prev]);
+        setSelectedPatient(newPatient);
+        setShowManualForm(false);
+
+        // SYNC TO BACKEND (Notify Receiver of new manual intake)
+        fetch('/api/sync/referrals', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                id: newPatient.id,
+                patientId: newPatient.mrn,
+                fromHospital: newPatient.currentHospital,
+                toHospital: 'ALL (Intake notification)', // Broadcast that a patient is ready
+                status: 'pending',
+                urgency: newPatient.severity,
+                condition: newPatient.condition,
+                fullPatientData: newPatient
+            })
+        }).catch(err => console.error('Sync failed:', err));
+        // Clear form
+        setManualPatient({
+            name: '',
+            age: '',
+            bloodType: 'O+',
+            allergiesStr: '',
+            condition: 'Trauma',
+            severity: 'critical',
+            hr: '80',
+            bp: '120/80',
+            spo2: '98',
+            gcs: '15'
+        });
+    };
+
+    useEffect(() => {
+        const t = setInterval(() => setTime(new Date()), 1000);
+        return () => clearInterval(t);
+    }, []);
+
+    const runDiscovery = () => {
+        // Find or create condition map for patientCase
+        let cond = selectedPatient.condition.toLowerCase();
+        if (cond.includes('trauma')) cond = 'trauma';
+        else if (cond.includes('cardiac') || cond.includes('stemi') || cond.includes('mi')) cond = 'cardiac';
+        else if (cond.includes('pediatric')) cond = 'pediatric';
+
+        const patientCase: PatientCase = CONDITION_MAP[selectedPatient.id] || {
+            condition: cond as any,
+            severity: selectedPatient.severity as any,
+            requiredSpecialists: [],
+            currentLat: 28.62,
+            currentLng: 77.19,
+            needsIcu: selectedPatient.severity === 'critical',
+            needsHeli: false
+        };
+        const results = findOptimalHospital(patientCase, MOCK_HOSPITALS);
+        setHospitalRanks(results);
+        setShowDiscovery(true);
+        setTimeout(() => {
+            document.getElementById('discovery-results')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 100);
+    };
+
+    const initiateHandshake = (hospitalId: string) => {
+        const hospital = MOCK_HOSPITALS.find(h => h.id === hospitalId);
+        if (!hospital) return;
+        const newRef = {
+            id: `ref_new_${Date.now()}`,
+            patientId: selectedPatient.id,
+            patientName: selectedPatient.name,
+            fromHospital: selectedPatient.currentHospital,
+            toHospital: hospital.name,
+            status: 'pending' as const,
+            urgency: selectedPatient.severity as 'critical' | 'high',
+            initiatedAt: new Date().toISOString(),
+            eta: 20,
+            condition: selectedPatient.condition,
+        };
+        setActiveReferrals(prev => [newRef, ...prev]);
+        
+        // SYNC TO BACKEND (Real-time update for other laptops)
+        fetch('/api/sync/referrals', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(newRef)
+        }).catch(err => console.error('Sync failed:', err));
+
+        setShowHandshake(true);
+        setShowDiscovery(false);
+        setTimeout(() => setShowHandshake(false), 4000);
+    };
+
+    const handleManualTransfer = (e: React.FormEvent) => {
+        e.preventDefault();
+        const newRef = {
+            id: `ref_man_${Date.now()}`,
+            patientId: selectedPatient.id,
+            patientName: selectedPatient.name,
+            fromHospital: selectedPatient.currentHospital,
+            toHospital: transferData.toHospital || 'Max Super Speciality Hospital',
+            status: 'pending' as const,
+            urgency: transferData.priority as 'critical' | 'high',
+            initiatedAt: new Date().toISOString(),
+            eta: parseInt(transferData.eta) || 15,
+            condition: selectedPatient.condition,
+        };
+        setActiveReferrals(prev => [newRef, ...prev]);
+
+        // SYNC TO BACKEND
+        fetch('/api/sync/referrals', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(newRef)
+        }).catch(err => console.error('Sync failed:', err));
+
+        setShowTransferForm(false);
+        setShowHandshake(true);
+        setTimeout(() => setShowHandshake(false), 4000);
+    };
+
+    const totalBeds = MOCK_HOSPITALS.reduce((s, h) => s + h.availableBeds, 0);
+    const icuBeds = MOCK_HOSPITALS.reduce((s, h) => s + h.availableIcuBeds, 0);
+
+    return (
+        <div className="min-h-screen relative overflow-hidden bg-[#02030A] text-white">
+            <div className="absolute inset-0 pointer-events-none">
+                <div className="scanline" />
+                <div className="ring-effect" style={{ width: 320, height: 320, top: 48, left: 40 }} />
+                <div className="ring-effect" style={{ width: 260, height: 260, bottom: 32, right: 48, opacity: 0.35 }} />
+            </div>
+
+            {/* Top Bar */}
+            <header className="relative border border-cyan-500/10 bg-[#07101f]/80 backdrop-blur-xl sticky top-0 z-50 shadow-[0_30px_80px_rgba(0,0,0,0.45)]">
+                <div className="px-6 py-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex items-center flex-wrap gap-4">
+                        <Link href="/" className="flex items-center gap-3 rounded-2xl border border-cyan-500/15 bg-[#081226]/80 px-4 py-2 text-sm font-semibold text-white shadow-[0_0_30px_rgba(0,217,255,0.08)] transition hover:border-cyan-400/40">
+                            <ArrowLeft size={16} className="text-cyan-300" />
+                            <span className="uppercase tracking-[0.26em] text-cyan-300">Exit</span>
+                        </Link>
+                        <div className="rounded-3xl border border-cyan-500/20 bg-[#081126]/80 px-4 py-2 shadow-[0_0_30px_rgba(0,217,255,0.08)] backdrop-blur-xl">
+                            <div className="flex items-center gap-2 text-sm font-bold text-white">
+                                <span className="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-500/10 text-cyan-300">VS</span>
+                                <div>
+                                    <div className="text-xs uppercase tracking-[0.3em] text-cyan-300">VitalSync</div>
+                                    <div className="text-base font-black">AI Emergency OS 2045</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="rounded-3xl border border-cyan-500/20 bg-[#081126]/70 px-4 py-2 flex items-center gap-3 text-xs uppercase tracking-[0.3em] text-cyan-200 shadow-[0_0_20px_rgba(0,217,255,0.1)]">
+                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_14px_rgba(0,255,178,0.35)]" />
+                            AI EMERGENCY UNIT
+                        </div>
+                    </div>
+
+                    <div className="grid gap-3 text-xs sm:grid-flow-col sm:auto-cols-max sm:grid-cols-3 sm:items-center">
+                        <div className="rounded-3xl border border-cyan-500/18 bg-[#06101d]/80 px-4 py-3 text-slate-300 shadow-[0_0_25px_rgba(0,217,255,0.07)]">
+                            <div className="text-[10px] uppercase tracking-[0.24em] text-cyan-300">Connection</div>
+                            <div className="mt-1 font-semibold text-emerald-300">Secure | Live</div>
+                        </div>
+                        <div className="rounded-3xl border border-cyan-500/18 bg-[#06101d]/80 px-4 py-3 text-slate-300 shadow-[0_0_25px_rgba(0,217,255,0.07)]">
+                            <div className="text-[10px] uppercase tracking-[0.24em] text-cyan-300">Status</div>
+                            <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-red-400">EMERGENCY MODE</div>
+                        </div>
+                        <div className="rounded-3xl border border-cyan-500/18 bg-[#06101d]/80 px-4 py-3 text-slate-300 shadow-[0_0_25px_rgba(0,217,255,0.07)]">
+                            <div className="text-[10px] uppercase tracking-[0.24em] text-cyan-300">Time</div>
+                            <div suppressHydrationWarning className="mt-1 text-sm font-semibold text-white">{time.toLocaleTimeString()}</div>
+                        </div>
+                    </div>
+                </div>
+            </header>
+
+            {/* Handshake Alert */}
+            <AnimatePresence>
+                {showHandshake && (
+                    <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        className="relative mx-6 my-4 overflow-hidden rounded-3xl border border-emerald-300/15 bg-[#081126]/85 px-5 py-4 text-sm text-emerald-100 shadow-[0_0_40px_rgba(0,255,178,0.08)]"
+                    >
+                        <div className="absolute inset-0 bg-gradient-to-r from-cyan-600/10 via-transparent to-green-400/10" />
+                        <div className="relative flex items-center gap-3">
+                            <CheckCircle size={18} className="text-emerald-300" />
+                            <div>
+                                <div className="font-bold text-white uppercase tracking-[0.2em]">Referral Handshake Initiated</div>
+                                <div className="text-slate-400">Secure clinical data handshake complete. Patient packet available for receiver.</div>
+                            </div>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+
+            <div className="relative flex flex-1 overflow-hidden">
+                <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6 z-10">
+
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.7fr_1fr] xl:grid-cols-[2fr_1fr]">
+                        <div className="glass-card p-6 overflow-hidden">
+                            <div className="flex items-center justify-between gap-4 mb-6">
+                                <div>
+                                    <div className="text-sm uppercase tracking-[0.3em] text-cyan-300">AI Emergency Command</div>
+                                    <div className="mt-2 text-3xl font-black text-white">VitalSync Incident Matrix</div>
+                                </div>
+                                <div className="rounded-3xl border border-cyan-500/20 bg-[#071126]/80 px-4 py-2 text-xs text-slate-300 uppercase tracking-[0.24em] shadow-[0_0_18px_rgba(0,217,255,0.08)]">
+                                    Live assessment
+                                </div>
+                            </div>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                {[
+                                    { label: 'Total Critical Patients', value: MOCK_PATIENTS.filter(p => p.severity === 'critical').length, accent: '#00d9ff' },
+                                    { label: 'AI Priority Score', value: '9.6 / 10', accent: '#00ffb2' },
+                                    { label: 'Available ICU Beds', value: icuBeds, accent: '#00d9ff' },
+                                    { label: 'Active Hospitals', value: MOCK_HOSPITALS.length, accent: '#e7ff43' },
+                                ].map((stat, i) => (
+                                    <div key={i} className="rounded-3xl border border-cyan-500/12 bg-[#061020]/85 p-4 shadow-[0_0_25px_rgba(0,217,255,0.05)]">
+                                        <div className="text-[10px] uppercase tracking-[0.24em] text-cyan-300">{stat.label}</div>
+                                        <div className="mt-3 text-3xl font-black" style={{ color: stat.accent }}>{stat.value}</div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                        <div className="glass-card p-6 relative overflow-hidden">
+                            <div className="absolute -right-16 top-10 h-52 w-52 rounded-full bg-cyan-500/10 blur-3xl" />
+                            <div className="absolute left-10 top-24 h-32 w-32 rounded-full bg-green-400/10 blur-3xl" />
+                            <div className="flex items-center justify-between gap-4 mb-4">
+                                <div>
+                                    <div className="text-sm uppercase tracking-[0.3em] text-cyan-300">AI Neuro-Net</div>
+                                    <div className="mt-2 text-2xl font-black text-white">Trauma Severity Analysis</div>
+                                </div>
+                                <div className="rounded-full border border-red-400/20 bg-red-400/10 px-3 py-1 text-xs text-red-200 uppercase tracking-[0.25em]">Critical</div>
+                            </div>
+                            <div className="grid gap-4">
+                                <div className="rounded-3xl bg-[#06111f]/90 p-4 border border-cyan-500/10">
+                                    <div className="text-[10px] uppercase tracking-[0.24em] text-cyan-300">Emergency Priority</div>
+                                    <div className="mt-3 flex items-end gap-3">
+                                        <div className="text-4xl font-black text-white">97%</div>
+                                        <div className="text-sm text-slate-400">AI prediction stability</div>
+                                    </div>
+                                </div>
+                                <div className="rounded-3xl bg-[#06111f]/90 p-4 border border-cyan-500/10">
+                                    <div className="text-[10px] uppercase tracking-[0.24em] text-cyan-300">Live Treatment Suggestion</div>
+                                    <div className="mt-3 text-white">Prioritize rapid hemorrhage control + neurosurgical consult. Prepare advanced airway and ECMO standby.</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="grid gap-6 xl:grid-cols-[1.35fr_0.85fr]">
+                        <div className="glass-card p-6">
+                            <div className="flex items-center justify-between gap-4 mb-5">
+                                <div>
+                                    <div className="text-[10px] uppercase tracking-[0.3em] text-cyan-300">Patient Focus</div>
+                                    <div className="mt-2 text-2xl font-black text-white">Live Critical Vitals</div>
+                                </div>
+                                <div className="rounded-full border border-cyan-500/15 bg-[#08122b]/70 px-3 py-1 text-xs text-cyan-200 uppercase tracking-[0.24em]">AI monitored</div>
+                            </div>
+                            <VitalSigns vitals={selectedPatient.vitals} severity={selectedPatient.severity} />
+                        </div>
+                        <div className="glass-card p-6 space-y-6">
+                            <div className="flex items-center justify-between gap-4">
+                                <div>
+                                    <div className="text-[10px] uppercase tracking-[0.3em] text-cyan-300">Patient Detail</div>
+                                    <div className="mt-2 text-xl font-black text-white">{selectedPatient.name}</div>
+                                </div>
+                                <div className="rounded-3xl border border-cyan-500/18 bg-[#07101f]/80 px-3 py-2 text-xs text-cyan-200 uppercase tracking-[0.24em]">{selectedPatient.severity.toUpperCase()}</div>
+                            </div>
+                            <div className="grid gap-3">
+                                {[
+                                    { label: 'MRN', value: selectedPatient.mrn },
+                                    { label: 'Condition', value: selectedPatient.condition },
+                                    { label: 'Current Hospital', value: selectedPatient.currentHospital },
+                                    { label: 'Allergies', value: selectedPatient.allergies.join(', ') || 'None' },
+                                ].map((item, idx) => (
+                                    <div key={idx} className="rounded-3xl border border-cyan-500/10 bg-[#061020]/90 p-4">
+                                        <div className="text-[10px] uppercase tracking-[0.24em] text-cyan-300">{item.label}</div>
+                                        <div className="mt-2 text-sm font-semibold text-white">{item.value}</div>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="grid gap-3 md:grid-cols-2">
+                                <button onClick={runDiscovery} className="rounded-3xl bg-gradient-to-r from-cyan-400 to-blue-600 px-4 py-3 text-sm font-black text-black shadow-[0_0_25px_rgba(0,217,255,0.2)] transition hover:scale-[1.01]">
+                                    <Cpu size={16} className="inline-block mr-2" />AI Hospital Match
+                                </button>
+                                <button onClick={() => setShowTransferForm(true)} className="rounded-3xl border border-cyan-500/20 bg-[#071126]/90 px-4 py-3 text-sm font-black text-white transition hover:border-cyan-400/40">
+                                    <Truck size={16} className="inline-block mr-2" />Direct Transfer
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <AmbulanceTracker fromLat={28.6200} fromLng={77.1900} toLat={28.5672} toLng={77.2100} />
+
+                    <AnimatePresence>
+                        {showDiscovery && (
+                            <motion.div id="discovery-results" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} className="glass-card border border-cyan-500/15 p-6 shadow-[0_0_40px_rgba(0,217,255,0.12)]">
+                                <div className="flex items-center justify-between mb-5">
+                                    <div>
+                                        <div className="text-[10px] uppercase tracking-[0.3em] text-cyan-300">Hospital Discovery</div>
+                                        <div className="mt-2 text-xl font-black text-white">Optimal Transfer Targets</div>
+                                    </div>
+                                    <button onClick={() => setShowDiscovery(false)} className="text-slate-400 transition hover:text-white"><X size={18} /></button>
+                                </div>
+                                <div className="grid gap-4 md:grid-cols-3">
+                                    {hospitalRanks.slice(0, 3).map((h, i) => (
+                                        <HospitalCard key={h.hospital.id} data={h} rank={i + 1} onSelect={() => initiateHandshake(h.hospital.id)} />
+                                    ))}
+                                </div>
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+
+                    <div className="glass-card p-6 overflow-hidden">
+                        <div className="flex items-center justify-between mb-5">
+                            <div>
+                                <div className="text-[10px] uppercase tracking-[0.3em] text-cyan-300">Referral Stream</div>
+                                <div className="mt-2 text-xl font-black text-white">Active Emergency Handshakes</div>
+                            </div>
+                            <div className="rounded-3xl bg-[#061020]/95 px-3 py-2 text-xs uppercase tracking-[0.24em] text-cyan-200">Real-time sync</div>
+                        </div>
+                        <div className="overflow-hidden rounded-3xl border border-cyan-500/10">
+                            <table className="w-full text-sm border-separate border-spacing-0">
+                                <thead>
+                                    <tr className="bg-[#06111e]/90 text-xs uppercase tracking-[0.24em] text-slate-500">
+                                        <th className="px-4 py-3 text-left">Patient</th>
+                                        <th className="px-4 py-3 text-left hidden md:table-cell">From → To</th>
+                                        <th className="px-4 py-3 text-left">Status</th>
+                                        <th className="px-4 py-3 text-left hidden md:table-cell">ETA</th>
+                                        <th className="px-4 py-3 text-left hidden md:table-cell">Urgency</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {activeReferrals.map((ref, i) => {
+                                        const status = STATUS_CONFIG[ref.status as keyof typeof STATUS_CONFIG];
+                                        return (
+                                            <motion.tr key={ref.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.04 }} className="border-t border-cyan-500/10 bg-[#04101b]/80 hover:bg-[#081826]/90 transition">
+                                                <td className="px-4 py-4">
+                                                    <div className="font-semibold text-white">{ref.patientName}</div>
+                                                    <div className="text-[11px] text-slate-500 font-mono">{ref.id}</div>
+                                                </td>
+                                                <td className="px-4 py-4 hidden md:table-cell text-slate-400">
+                                                    <div className="flex flex-wrap gap-1">
+                                                        <span className="text-red-400">{ref.fromHospital}</span>
+                                                        <span>→</span>
+                                                        <span className="text-green-300">{ref.toHospital}</span>
+                                                    </div>
+                                                </td>
+                                                <td className="px-4 py-4">
+                                                    <span className={`inline-flex rounded-full px-3 py-1 text-[11px] font-semibold ${status.bg} ${status.border}`} style={{ color: status.color }}>
+                                                        {status.label}
+                                                    </span>
+                                                </td>
+                                                <td className="px-4 py-4 hidden md:table-cell text-slate-400">
+                                                    <div className="flex items-center gap-2"><Clock size={12} /> <span className="font-mono">{ref.eta} min</span></div>
+                                                </td>
+                                                <td className="px-4 py-4 hidden md:table-cell text-slate-400">
+                                                    <span className={ref.urgency === 'critical' ? 'text-red-400 font-semibold' : 'text-orange-400 font-semibold'}>{ref.urgency?.toUpperCase()}</span>
+                                                </td>
+                                            </motion.tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <aside className="hidden w-72 border-l border-cyan-500/15 bg-[#020816]/80 backdrop-blur-xl lg:block">
+                    <EmergencySidebar />
+                </aside>
+            </div>
+
+            <AnimatePresence>
+                {showManualForm && (
+                    <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/70 backdrop-blur-xl">
+                        <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="max-w-xl w-full glass-card p-6 border-cyan-500/30 shadow-[0_0_60px_rgba(0,245,255,0.22)]">
+                            <div className="flex justify-between items-center mb-6">
+                                <h3 className="text-xl font-black text-white flex items-center gap-2"><Users className="text-cyan-400" size={20} />ADVANCED MANUAL PATIENT INTAKE</h3>
+                                <button onClick={() => setShowManualForm(false)} className="text-slate-500 hover:text-white"><X size={20} /></button>
+                            </div>
+                            <form onSubmit={handleManualSubmit} className="space-y-4">
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Full Name</label><input type="text" required className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={manualPatient.name} onChange={(e) => setManualPatient({ ...manualPatient, name: e.target.value })} /></div>
+                                    <div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Age</label><input type="number" required className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={manualPatient.age} onChange={(e) => setManualPatient({ ...manualPatient, age: e.target.value })} /></div>
+                                    <div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Blood Type</label><input type="text" placeholder="e.g. B+" className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={manualPatient.bloodType || ''} onChange={(e) => setManualPatient({ ...manualPatient, bloodType: e.target.value })} /></div>
+                                    <div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Allergies</label><input type="text" placeholder="e.g. Penicillin" className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={manualPatient.allergiesStr || ''} onChange={(e) => setManualPatient({ ...manualPatient, allergiesStr: e.target.value })} /></div>
+                                    <div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Medical Condition</label><select className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={manualPatient.condition} onChange={(e) => setManualPatient({ ...manualPatient, condition: e.target.value })}><option value="Trauma">Trauma</option><option value="Cardiac">Cardiac</option><option value="Pediatric">Pediatric</option><option value="Neuro">Neuro</option></select></div>
+                                    <div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Severity</label><select className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={manualPatient.severity} onChange={(e) => setManualPatient({ ...manualPatient, severity: e.target.value as any })}><option value="critical">CRITICAL (ESI 1)</option><option value="high">HIGH (ESI 2)</option></select></div>
+                                </div>
+                                <div className="p-4 border border-cyan-500/10 bg-cyan-500/5 rounded-xl"><div className="text-[10px] text-cyan-400 uppercase tracking-widest font-bold mb-3">Manual Vitals Entry</div><div className="grid grid-cols-4 gap-2"><div className="space-y-1"><label className="text-[8px] text-slate-500 uppercase font-bold">Heart Rate</label><input type="text" className="w-full bg-black/30 border border-slate-700/50 rounded px-2 py-1 text-xs text-white" value={manualPatient.hr} onChange={(e) => setManualPatient({ ...manualPatient, hr: e.target.value })} /></div><div className="space-y-1"><label className="text-[8px] text-slate-500 uppercase font-bold">BP</label><input type="text" className="w-full bg-black/30 border border-slate-700/50 rounded px-2 py-1 text-xs text-white" value={manualPatient.bp} onChange={(e) => setManualPatient({ ...manualPatient, bp: e.target.value })} /></div><div className="space-y-1"><label className="text-[8px] text-slate-500 uppercase font-bold">SPO2</label><input type="text" className="w-full bg-black/30 border border-slate-700/50 rounded px-2 py-1 text-xs text-white" value={manualPatient.spo2} onChange={(e) => setManualPatient({ ...manualPatient, spo2: e.target.value })} /></div><div className="space-y-1"><label className="text-[8px] text-slate-500 uppercase font-bold">GCS</label><input type="text" className="w-full bg-black/30 border border-slate-700/50 rounded px-2 py-1 text-xs text-white" value={manualPatient.gcs} onChange={(e) => setManualPatient({ ...manualPatient, gcs: e.target.value })} /></div></div></div>
+                                <button type="submit" className="w-full py-3 rounded-xl bg-cyan-500 text-black font-black text-sm hover:bg-cyan-400 transition-all shadow-[0_0_20px_rgba(0,245,255,0.3)] mt-2">INGEST PATIENT DATA</button>
+                            </form>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+
+            <AnimatePresence>
+                {showTransferForm && (
+                    <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/70 backdrop-blur-xl">
+                        <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }} className="max-w-md w-full glass-card p-6 border-cyan-500/30 shadow-[0_0_50px_rgba(0,245,255,0.2)]">
+                            <div className="flex justify-between items-center mb-6">
+                                <h3 className="text-xl font-black text-white flex items-center gap-2"><Truck className="text-cyan-400" size={20} />MANUAL TRANSFER REQUEST</h3>
+                                <button onClick={() => setShowTransferForm(false)} className="text-slate-500 hover:text-white"><X size={20} /></button>
+                            </div>
+
+                            <form onSubmit={handleManualTransfer} className="space-y-4">
+                                <div className="p-3 bg-cyan-500/5 border border-cyan-500/20 rounded-xl mb-4">
+                                    <div className="text-[10px] text-slate-500 uppercase font-bold tracking-widest">Selected Patient</div>
+                                    <div className="text-sm font-bold text-white">{selectedPatient.name}</div>
+                                    <div className="text-xs text-cyan-300">{selectedPatient.condition} · {selectedPatient.severity.toUpperCase()}</div>
+                                </div>
+                                <div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Receiving Hospital</label><select required className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={transferData.toHospital} onChange={(e) => setTransferData({ ...transferData, toHospital: e.target.value })}><option value="">Select Target Facility...</option>{MOCK_HOSPITALS.map(h => (<option key={h.id} value={h.name}>{h.name}</option>))}</select></div>
+                                <div className="grid grid-cols-2 gap-4"><div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Estimated ETA (Min)</label><input type="number" required className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={transferData.eta} onChange={(e) => setTransferData({ ...transferData, eta: e.target.value })} /></div><div className="space-y-1"><label className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Priority</label><select className="w-full bg-slate-900/50 border border-slate-700/50 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-cyan-500/50" value={transferData.priority} onChange={(e) => setTransferData({ ...transferData, priority: e.target.value })}><option value="critical">STROLL-1 / CRITICAL</option><option value="high">URGENT</option></select></div></div>
+                                <div className="text-[10px] text-slate-500 italic mt-2">Note: Manual transfer bypasses algorithm scoring and initiates immediate handshake protocol.</div>
+                                <button type="submit" className="w-full py-3 rounded-xl bg-cyan-500 text-black font-black text-sm hover:bg-cyan-400 transition-all shadow-[0_0_20px_rgba(0,245,255,0.3)] mt-2">INITIATE DIRECT HANDSHAKE</button>
+                            </form>
+                        </motion.div>
+                    </div>
+                )}
+            </AnimatePresence>
+        </div>
+    );
+}
+
+

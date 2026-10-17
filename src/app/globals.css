@@ -1,0 +1,246 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Orbitron:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&family=Satoshi:wght@400;500;600;700&display=swap');
+
+:root {
+    --bg-base: #02030a;
+    --bg-fade: rgba(4, 9, 26, 0.9);
+    --surface: rgba(8, 12, 28, 0.75);
+    --surface-strong: rgba(10, 16, 36, 0.92);
+    --border-glow: rgba(0, 217, 255, 0.22);
+    --accent-cyan: #00d9ff;
+    --accent-green: #00ffb2;
+    --accent-red: #ff3d6e;
+    --accent-yellow: #e7ff43;
+    --text-main: #eafbff;
+    --text-muted: #7aa0bc;
+}
+
+html,
+body {
+    min-height: 100%;
+    margin: 0;
+    padding: 0;
+    background: radial-gradient(circle at 10% 12%, rgba(0, 217, 255, 0.16), transparent 18%),
+                radial-gradient(circle at 85% 18%, rgba(0, 255, 178, 0.08), transparent 16%),
+                linear-gradient(180deg, #060816 0%, #02030a 100%);
+    color: var(--text-main);
+    font-family: 'Inter', sans-serif;
+    overflow-x: hidden;
+}
+
+body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'%3E%3Cpath fill='none' stroke='%2300d9ff' stroke-opacity='0.03' d='M0 0h160v160M20 0v160M40 0v160M60 0v160M80 0v160M100 0v160M120 0v160M140 0v160M0 20h160M0 40h160M0 60h160M0 80h160M0 100h160M0 120h160M0 140h160'/%3E%3C/svg%3E");
+    pointer-events: none;
+    opacity: 0.24;
+    z-index: 0;
+}
+
+body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(circle at 50% 8%, rgba(0, 217, 255, 0.12), transparent 14%),
+                radial-gradient(circle at 90% 86%, rgba(0, 255, 178, 0.08), transparent 16%);
+    pointer-events: none;
+    opacity: 0.85;
+    mix-blend-mode: screen;
+    z-index: 0;
+}
+
+.glass-card {
+    position: relative;
+    background: rgba(8, 11, 25, 0.78);
+    border: 1px solid rgba(0, 217, 255, 0.16);
+    backdrop-filter: blur(28px);
+    border-radius: 28px;
+    box-shadow: 0 25px 90px rgba(0, 0, 0, 0.32);
+    overflow: hidden;
+}
+
+.glass-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, rgba(0, 217, 255, 0.08), rgba(255, 255, 255, 0.02));
+    pointer-events: none;
+}
+
+.glass-card-red {
+    background: rgba(25, 6, 16, 0.82);
+    border: 1px solid rgba(255, 61, 110, 0.28);
+    box-shadow: 0 20px 60px rgba(255, 61, 110, 0.12);
+}
+
+.card-soft {
+    background: rgba(14, 19, 38, 0.7);
+    border: 1px solid rgba(0, 217, 255, 0.12);
+    border-radius: 24px;
+}
+
+.btn-glow {
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.btn-glow:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 0 32px rgba(0, 217, 255, 0.25);
+}
+
+.text-frost {
+    color: var(--text-main);
+}
+
+.text-muted-strong {
+    color: var(--text-muted);
+}
+
+.grid-bg {
+    background-color: transparent;
+}
+
+.gradient-text {
+    background: linear-gradient(135deg, #00d9ff, #00ffb2);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+}
+
+.workflow-connector {
+    width: 2px;
+    height: 48px;
+    background: linear-gradient(to bottom, rgba(0, 217, 255, 0.9), rgba(0, 255, 178, 0.25));
+    margin: 0 auto;
+}
+
+/* Utility overrides for tailwind classes with slashes */
+[class*="bg-cyan-400/10"] { background-color: rgba(0, 217, 255, 0.08) !important; }
+[class*="border-cyan-400/40"] { border-color: rgba(0, 217, 255, 0.26) !important; }
+[class*="text-cyan-400"] { color: #00d9ff !important; }
+[class*="bg-slate-900/50"] { background-color: rgba(8, 11, 25, 0.85) !important; }
+[class*="text-white"] { color: var(--text-main) !important; }
+[class*="text-slate-400"] { color: var(--text-muted) !important; }
+[class*="bg-black/30"] { background-color: rgba(0, 0, 0, 0.32) !important; }
+[class*="bg-cyan-500/5"] { background-color: rgba(0, 217, 255, 0.08) !important; }
+[class*="border-cyan-500/30"] { border-color: rgba(0, 217, 255, 0.2) !important; }
+
+.pulse-red {
+    animation: pulse-red 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse-red {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(255, 61, 110, 0.35); }
+    50% { box-shadow: 0 0 0 14px rgba(255, 61, 110, 0); }
+}
+
+.heartbeat {
+    animation: heartbeat 1.2s ease-in-out infinite;
+}
+
+@keyframes heartbeat {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.08); }
+}
+
+.ekg-line {
+    stroke-dasharray: 600;
+    stroke-dashoffset: 600;
+    animation: ekg 2.5s linear infinite;
+}
+
+@keyframes ekg {
+    to { stroke-dashoffset: 0; }
+}
+
+.scanline {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(rgba(255,255,255,0.02) 0px, rgba(255,255,255,0.06) 1px, transparent 1px);
+    background-size: 100% 22px;
+    opacity: 0.26;
+    animation: scanline 8s linear infinite;
+}
+
+@keyframes scanline {
+    0% { background-position: 0 0; }
+    100% { background-position: 0 22px; }
+}
+
+.ring-effect {
+    position: absolute;
+    border-radius: 999px;
+    border: 1px solid rgba(0, 217, 255, 0.18);
+    box-shadow: 0 0 54px rgba(0, 217, 255, 0.18);
+    pointer-events: none;
+}
+
+.pulse-glow {
+    animation: pulse-glow 2.2s ease-in-out infinite;
+}
+
+@keyframes pulse-glow {
+    0%, 100% { transform: scale(1); opacity: 0.9; }
+    50% { transform: scale(1.04); opacity: 0.55; }
+}
+
+.glow-button {
+    border: 1px solid rgba(0, 217, 255, 0.25);
+    box-shadow: 0 0 22px rgba(0, 217, 255, 0.2);
+}
+
+.hud-shimmer {
+    position: absolute;
+    inset: -8px;
+    border-radius: inherit;
+    background: radial-gradient(circle at top left, rgba(0, 217, 255, 0.15), transparent 25%);
+    opacity: 0.4;
+}
+
+.text-small-uppercase {
+    font-size: 0.65rem;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    font-weight: 700;
+    color: var(--text-muted);
+}
+
+.badge-critical {
+    background: rgba(255, 61, 110, 0.14);
+    border: 1px solid rgba(255, 61, 110, 0.22);
+}
+
+.glow-ring-soft {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: 0 0 70px rgba(0, 217, 255, 0.14);
+    opacity: 0.45;
+}
+
+.animated-wave {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 30% 50%, rgba(0, 217, 255, 0.12), transparent 18%),
+                radial-gradient(circle at 80% 20%, rgba(0, 255, 178, 0.08), transparent 16%);
+    opacity: 0.55;
+    pointer-events: none;
+}
+
+@keyframes float-card {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-4px); }
+}
+
+.float-breathe {
+    animation: float-card 6s ease-in-out infinite;
+}
+
+@keyframes ekg {
+    to { stroke-dashoffset: 0; }
+}
